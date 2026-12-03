@@ -14,13 +14,13 @@ async function start() {
   const lifetime = new AbortController(), nodes = new Set();
   let stopped = false, pending = false, sampled = false, scrolled = scrollY>0, lcp, lcpObserver,reportedSensitive=false;
   let intentTimer, assetTimer, expiryTimer, loadTimer, cutoffTimer;
-  let held = null, heldAt = 0, accepted = null, assetsSent = false, expired = false;
+  let held = null, heldLink = null, heldAt = 0, accepted = null, assetsSent = false, expired = false;
   const denied = new Set();
   const clean = () => { for (const n of nodes) n.remove(); nodes.clear(); };
   const sensitive = () => {const found=Boolean(document.querySelector('form,input[type="password"],input[autocomplete^="cc-"],[contenteditable="true"],[data-neuroload="off"],meta[name="neuroload"][content="off"]'));if(found&&!reportedSensitive){reportedSensitive=true;void send({type:'HOLD',reason:'sensitive-dom'});}return found;};
   const constrained = () => !navigator.onLine || navigator.connection?.saveData || ['slow-2g', '2g', '3g'].includes(navigator.connection?.effectiveType);
   const eligible = () => !stopped && (!config.accessUntil||Date.now()<config.accessUntil) && location.href === initialURL && viewportKey(innerWidth, innerHeight, devicePixelRatio) === viewport && document.visibilityState === 'visible' && !constrained() && !sensitive();
-  const release = () => { held = null; clearTimeout(intentTimer); clearTimeout(assetTimer); };
+  const release = () => { held = null; heldLink = null; clearTimeout(intentTimer); clearTimeout(assetTimer); };
   const stop = () => {
     if (stopped) return;
     stopped = true; release(); clean(); lifetime.abort(); lcpObserver?.disconnect();
@@ -42,12 +42,16 @@ async function start() {
   listen(window, 'popstate', stop, { once: true });
   listen(window, 'hashchange', stop, { once: true });
 
-  function anchor(event) {
-    const a = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (!a || a.hasAttribute('download') || (a.target && a.target !== '_self') || a.matches('[data-no-prefetch],[data-neuroload="off"]') || /(?:^|\s)(?:nofollow|external)(?:\s|$)/i.test(a.rel)) return null;
+  function linkTarget(a) {
+    if (!a?.isConnected || !a.hasAttribute('href') || a.hasAttribute('download') || (a.target && a.target !== '_self') || a.matches('[data-no-prefetch],[data-neuroload="off"]') || /(?:^|\s)(?:nofollow|external)(?:\s|$)/i.test(a.rel)) return null;
     const url = same(a.href);
     return url && url !== initialURL ? { a, url } : null;
   }
+  function anchor(event) {
+    return linkTarget(event.target instanceof Element ? event.target.closest('a[href]') : null);
+  }
+  // The DOM can change while a dwell timer or worker request is pending.
+  const stillHeld = url => held === url && linkTarget(heldLink)?.url === url;
   function append(resource) {
     if (resource.kind === 'document') {
       if (!HTMLScriptElement.supports?.('speculationrules')) return;
@@ -65,17 +69,17 @@ async function start() {
     }
   }
   function sendAssets() {
-    if (expired || assetsSent || !accepted || held !== accepted.to) return;
+    if (expired || assetsSent || !accepted || !stillHeld(accepted.to)) return;
     if (!eligible()) { stop(); return; }
     assetsSent = true;
     for (const resource of accepted.resources) if (resource.kind !== 'document') append(resource);
   }
   function scheduleAssets() {
     clearTimeout(assetTimer);
-    if (accepted && held === accepted.to && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
+    if (accepted && stillHeld(accepted.to) && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
   }
   async function anticipate(url, intent) {
-    if (expired || denied.has(url)) return;
+    if (expired || denied.has(url) || (intent !== 'prediction' && !stillHeld(url))) return;
     if (accepted) { if (accepted.to === url && intent !== 'prediction') scheduleAssets(); return; }
     if (pending || !sampled || !eligible() || document.querySelector('script[type="speculationrules"]')) return;
     pending = true;
@@ -85,7 +89,7 @@ async function start() {
     if (!eligible()) { stop(); return; }
     // Reserve once, even if the pointer leaves before the worker replies.
     accepted = result.plan;
-    if (accepted.mode === 'strict' || (intent !== 'prediction' && held !== url)) return;
+    if (accepted.mode === 'strict' || (intent !== 'prediction' && !stillHeld(url))) return;
     for (const resource of accepted.resources) if (resource.kind === 'document') append(resource);
     if (intent !== 'prediction') scheduleAssets(); // Idle prediction never fetches assets alone.
     expiryTimer = setTimeout(() => { expired = true; release(); clean(); }, 30000);
@@ -93,7 +97,7 @@ async function start() {
   function hold(target, intent) {
     release();
     if (!target) return;
-    held = target.url; heldAt = performance.now();
+    held = target.url; heldLink = target.a; heldAt = performance.now();
     intentTimer = setTimeout(() => anticipate(target.url, intent), 200);
   }
   if (config.mode === 'measured') {

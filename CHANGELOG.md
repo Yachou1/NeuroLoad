@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recheck hovered and keyboard-focused links before sending prefetch hints. Ignore links that are removed, opt out, or change destination during the wait.
+
 ## 0.4.1
 
 - English settings, sensitive-site consent, toolbar messages, categories and project documentation.

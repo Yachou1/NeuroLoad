@@ -59,6 +59,23 @@ try{
   await page.locator('#nested-b').hover();await page.waitForTimeout(330);
   assert.equal(assets(n).length,2);
  });
+ await check('a link that opts out during dwell sends no hints',async()=>{
+  const n=await prepare();const target=page.locator('#target');
+  await target.hover();
+  await target.evaluate(a=>a.setAttribute('data-no-prefetch',''));
+  await page.waitForTimeout(750);
+  assert.equal(records(n).length,0);
+  assert.equal(await page.locator('[data-neuroload="hint"]').count(),0);
+ });
+ await check('a changed destination cancels the staged assets',async()=>{
+  const n=await prepare();const target=page.locator('#target');
+  await target.hover();
+  await page.locator('script[data-neuroload="hint"]').waitFor({state:'attached'});
+  await target.evaluate(a=>a.setAttribute('href','/unknown'));
+  await page.waitForTimeout(650);
+  assert.equal(assets(n).length,0);
+  assert.ok(!records(n).some(r=>r.path==='/unknown'));
+ });
  await check('newly inserted sensitive form cancels the asset phase',async()=>{
   const n=await prepare();await page.locator('#target').hover();await page.waitForTimeout(280);
   await page.evaluate(()=>document.body.append(document.createElement('form')));

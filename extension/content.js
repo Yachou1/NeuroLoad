@@ -85,7 +85,7 @@
     const lifetime = new AbortController(), nodes = /* @__PURE__ */ new Set();
     let stopped = false, pending = false, sampled = false, scrolled = scrollY > 0, lcp, lcpObserver, reportedSensitive = false;
     let intentTimer, assetTimer, expiryTimer, loadTimer, cutoffTimer;
-    let held = null, heldAt = 0, accepted = null, assetsSent = false, expired = false;
+    let held = null, heldLink = null, heldAt = 0, accepted = null, assetsSent = false, expired = false;
     const denied = /* @__PURE__ */ new Set();
     const clean = () => {
       for (const n of nodes) n.remove();
@@ -103,6 +103,7 @@
     const eligible = () => !stopped && (!config.accessUntil || Date.now() < config.accessUntil) && location.href === initialURL && viewportKey(innerWidth, innerHeight, devicePixelRatio) === viewport && document.visibilityState === "visible" && !constrained() && !sensitive();
     const release = () => {
       held = null;
+      heldLink = null;
       clearTimeout(intentTimer);
       clearTimeout(assetTimer);
     };
@@ -144,12 +145,15 @@
     });
     listen(window, "popstate", stop, { once: true });
     listen(window, "hashchange", stop, { once: true });
-    function anchor(event) {
-      const a = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (!a || a.hasAttribute("download") || a.target && a.target !== "_self" || a.matches('[data-no-prefetch],[data-neuroload="off"]') || /(?:^|\s)(?:nofollow|external)(?:\s|$)/i.test(a.rel)) return null;
+    function linkTarget(a) {
+      if (!a?.isConnected || !a.hasAttribute("href") || a.hasAttribute("download") || a.target && a.target !== "_self" || a.matches('[data-no-prefetch],[data-neuroload="off"]') || /(?:^|\s)(?:nofollow|external)(?:\s|$)/i.test(a.rel)) return null;
       const url = same(a.href);
       return url && url !== initialURL ? { a, url } : null;
     }
+    function anchor(event) {
+      return linkTarget(event.target instanceof Element ? event.target.closest("a[href]") : null);
+    }
+    const stillHeld = (url) => held === url && linkTarget(heldLink)?.url === url;
     function append(resource) {
       if (resource.kind === "document") {
         if (!HTMLScriptElement.supports?.("speculationrules")) return;
@@ -172,7 +176,7 @@
       }
     }
     function sendAssets() {
-      if (expired || assetsSent || !accepted || held !== accepted.to) return;
+      if (expired || assetsSent || !accepted || !stillHeld(accepted.to)) return;
       if (!eligible()) {
         stop();
         return;
@@ -182,10 +186,10 @@
     }
     function scheduleAssets() {
       clearTimeout(assetTimer);
-      if (accepted && held === accepted.to && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
+      if (accepted && stillHeld(accepted.to) && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
     }
     async function anticipate(url, intent) {
-      if (expired || denied.has(url)) return;
+      if (expired || denied.has(url) || intent !== "prediction" && !stillHeld(url)) return;
       if (accepted) {
         if (accepted.to === url && intent !== "prediction") scheduleAssets();
         return;
@@ -203,7 +207,7 @@
         return;
       }
       accepted = result.plan;
-      if (accepted.mode === "strict" || intent !== "prediction" && held !== url) return;
+      if (accepted.mode === "strict" || intent !== "prediction" && !stillHeld(url)) return;
       for (const resource of accepted.resources) if (resource.kind === "document") append(resource);
       if (intent !== "prediction") scheduleAssets();
       expiryTimer = setTimeout(() => {
@@ -216,6 +220,7 @@
       release();
       if (!target) return;
       held = target.url;
+      heldLink = target.a;
       heldAt = performance.now();
       intentTimer = setTimeout(() => anticipate(target.url, intent), 200);
     }
