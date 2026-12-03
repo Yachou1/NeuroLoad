@@ -9,7 +9,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 async function setup({ count = 300, select = false } = {}) {
   let reads = 0, idle, finishPrediction;
-  const timers = new Map(), messages = [], hints = [];
+  const timers = new Map(), messages = [], hints = [], listeners = new Map();
   class Anchor {
     constructor(url) { this.url = url; }
     isConnected = true;
@@ -24,7 +24,7 @@ async function setup({ count = 300, select = false } = {}) {
   links[0] = link;
   const document = {
     readyState: 'complete', visibilityState: 'visible', links,
-    addEventListener() {},
+    addEventListener(type, listener) { listeners.set(type, listener); },
     querySelector() { return null; },
     querySelectorAll() { return []; },
     createElement() { return { dataset: {} }; },
@@ -60,6 +60,7 @@ async function setup({ count = 300, select = false } = {}) {
   await settle();
   timers.get(350)();
   return { document, link, messages, hints, reads: () => reads, runIdle: () => idle(),
+    focus: (path) => listeners.get('focusin')({ isTrusted: true, target: new Anchor(origin + path) }),
     resolvePrediction: (url) => finishPrediction({ ok: true, to: url }) };
 }
 
@@ -92,3 +93,14 @@ for (const staysConnected of [true, false]) {
     assert.equal(page.hints.length, Number(staysConnected));
   });
 }
+
+test('a different keyboard target prevents a pending idle prediction from emitting hints', async () => {
+  const page = await setup({ count: 1, select: true });
+  const running = page.runIdle();
+  page.focus('/unknown');
+  page.resolvePrediction(page.link.url);
+  await running;
+  await settle();
+  assert.ok(!page.messages.some(message => message.type === 'PLAN'));
+  assert.equal(page.hints.length, 0);
+});

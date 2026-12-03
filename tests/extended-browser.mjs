@@ -16,12 +16,14 @@ try{
  const cdp=await context.newCDPSession(page);await cdp.send('Network.enable');
  const records=n=>fixture.log.slice(n).filter(r=>r.purpose.includes('prefetch'));
  const assets=n=>records(n).filter(r=>['/critical.css','/hero.png'].includes(r.path));
- async function prepare(route='/'){
+ async function prepare(route='/', afterLoad){
   await page.goto('about:blank');await page.waitForTimeout(120);
   await cdp.send('Network.clearBrowserCache');
   await worker.evaluate(()=>chrome.storage.local.remove('ledger'));
   const mark=fixture.log.length;
-  await page.goto(fixture.origin+route);await page.waitForTimeout(900);
+  await page.goto(fixture.origin+route);
+  await afterLoad?.();
+  await page.waitForTimeout(900);
   await page.mouse.move(1100,700);return mark;
  }
  async function save(overrides){
@@ -139,9 +141,20 @@ try{
    const {model}=await chrome.storage.local.get('model');model.edges[JSON.stringify([origin+'/',origin+'/article'])]={from:origin+'/',to:origin+'/article',count:8,at:Date.now()};
    await chrome.storage.local.set({model});
   },{origin:fixture.origin});
+  const passiveArticles = mark => records(mark).filter(r => r.path === '/article').length;
   const n=await prepare();await page.waitForTimeout(650);
-  assert.ok(records(n).some(r=>r.path==='/article'));assert.equal(assets(n).length,0);
+  const withoutFocus = passiveArticles(n);
+  assert.equal(withoutFocus, 1);assert.equal(assets(n).length,0);
   await page.locator('#target').hover();await page.waitForTimeout(850);assert.equal(assets(n).length,2);
+  const focused = await prepare('/', async () => {
+   await page.mouse.move(1100, 700);
+   for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+   assert.equal(await page.locator('#unknown').evaluate(a => a === document.activeElement), true);
+  });
+  const withConflictingFocus = passiveArticles(focused);
+  assert.equal(withConflictingFocus, 0);
+  observations.passiveArticleRequests = { withoutFocus, withConflictingFocus };
+  console.log('Passive /article requests: ' + JSON.stringify(observations.passiveArticleRequests));
   await worker.evaluate(async()=>{const {model}=await chrome.storage.local.get('model');model.edges={};await chrome.storage.local.set({model});});
  });
  await check('CSP headers are preserved while native behavior is observed',async()=>{

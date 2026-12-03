@@ -79,7 +79,11 @@ async function start() {
     if (accepted && stillHeld(accepted.to) && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
   }
   async function anticipate(url, intent) {
-    if (expired || denied.has(url) || (intent !== 'prediction' && !stillHeld(url))) return;
+    // An active pointer or keyboard target takes precedence over a different prediction.
+    const intentIsCurrent = () => intent === 'prediction'
+      ? !(held && held !== url && stillHeld(held))
+      : stillHeld(url);
+    if (expired || denied.has(url) || !intentIsCurrent()) return;
     if (accepted) { if (accepted.to === url && intent !== 'prediction') scheduleAssets(); return; }
     if (pending || !sampled || !eligible() || document.querySelector('script[type="speculationrules"]')) return;
     pending = true;
@@ -89,7 +93,7 @@ async function start() {
     if (!eligible()) { stop(); return; }
     // Reserve once, even if the pointer leaves before the worker replies.
     accepted = result.plan;
-    if (accepted.mode === 'strict' || (intent !== 'prediction' && !stillHeld(url))) return;
+    if (accepted.mode === 'strict' || !intentIsCurrent()) return;
     for (const resource of accepted.resources) if (resource.kind === 'document') append(resource);
     if (intent !== 'prediction') scheduleAssets(); // Idle prediction never fetches assets alone.
     expiryTimer = setTimeout(() => { expired = true; release(); clean(); }, 30000);

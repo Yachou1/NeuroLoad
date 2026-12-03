@@ -189,7 +189,8 @@
       if (accepted && stillHeld(accepted.to) && !assetsSent) assetTimer = setTimeout(sendAssets, Math.max(0, 500 - (performance.now() - heldAt)));
     }
     async function anticipate(url, intent) {
-      if (expired || denied.has(url) || intent !== "prediction" && !stillHeld(url)) return;
+      const intentIsCurrent = () => intent === "prediction" ? !(held && held !== url && stillHeld(held)) : stillHeld(url);
+      if (expired || denied.has(url) || !intentIsCurrent()) return;
       if (accepted) {
         if (accepted.to === url && intent !== "prediction") scheduleAssets();
         return;
@@ -207,7 +208,7 @@
         return;
       }
       accepted = result.plan;
-      if (accepted.mode === "strict" || intent !== "prediction" && !stillHeld(url)) return;
+      if (accepted.mode === "strict" || !intentIsCurrent()) return;
       for (const resource of accepted.resources) if (resource.kind === "document") append(resource);
       if (intent !== "prediction") scheduleAssets();
       expiryTimer = setTimeout(() => {
