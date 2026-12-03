@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Scan links for passive predictions during idle time instead of during initial page sampling. Skip the scan if the page becomes hidden and ignore candidates that are no longer valid.
+
 - Recheck hovered and keyboard-focused links before sending prefetch hints. Ignore links that are removed, opt out, or change destination during the wait.
 
 ## 0.4.1

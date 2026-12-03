@@ -273,19 +273,24 @@
       }
       void send({ type: "LEARN", profile: { url: initialURL, viewport, documentBytes: nav.encodedBodySize, resources } });
       if (config.mode === "strict") return;
-      const links = /* @__PURE__ */ new Set();
-      let inspectedLinks = 0;
-      for (const a of document.links) {
-        if (++inspectedLinks > 300) break;
-        const target = anchor({ target: a });
-        if (target) links.add(target.url);
-        if (links.size >= 100) break;
-      }
-      if (links.size) (window.requestIdleCallback || ((fn) => setTimeout(fn, 100)))(async () => {
+      const predictWhenIdle = async () => {
         if (!eligible()) return;
-        const prediction = await send({ type: "PREDICT", viewport, links: [...links] });
-        if (prediction?.ok && prediction.to && eligible()) void anticipate(prediction.to, "prediction");
-      }, { timeout: 2e3 });
+        const links = /* @__PURE__ */ new Map();
+        let inspectedLinks = 0;
+        for (const a of document.links) {
+          if (++inspectedLinks > 300) break;
+          const target = linkTarget(a);
+          if (target && !links.has(target.url)) links.set(target.url, target.a);
+          if (links.size >= 100) break;
+        }
+        if (!links.size) return;
+        const prediction = await send({ type: "PREDICT", viewport, links: [...links.keys()] });
+        if (prediction?.ok && prediction.to && eligible() && linkTarget(links.get(prediction.to))?.url === prediction.to) {
+          void anticipate(prediction.to, "prediction");
+        }
+      };
+      if (window.requestIdleCallback) window.requestIdleCallback(predictWhenIdle, { timeout: 2e3 });
+      else setTimeout(predictWhenIdle, 100);
     }
     if (document.readyState === "complete") loadTimer = setTimeout(sample, 350);
     else listen(window, "load", () => {
